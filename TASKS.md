@@ -30,6 +30,10 @@
 - [ ] Search LeetCode (GraphQL) and GeeksforGeeks (scraping), import a problem, link back to the original
 - [ ] Search box on the home page (kata results first, then LeetCode and GfG)
 - [x] Previously viewed: last 10 questions each user opened, on the home page (`supabase/question_views.sql`)
+- [x] Lock published + verified questions: no edits or deletes from the app (`supabase/verified.sql`, enforced by RLS and a trigger)
+- [ ] Verify the questions (owner sets `verified = true` in the SQL Editor; see the comment at the end of `supabase/verified.sql`)
+- [ ] Home page: a separate "Belt questions" section for questions with a belt tag
+- [ ] Home page: a "My questions" section that lists only the user's own questions. They stay publicly solvable; when someone creates a question that already exists, tell them and link the existing one instead of making a duplicate
 - [ ] Attempt history: save past code and scores per question
 - [ ] Optional countdown timer
 - [ ] Dojo belt tagging: a question becomes officially a belt's question once 5 users (not the uploader) confirm the same belt. Needs the list of dojo belts.

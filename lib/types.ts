@@ -13,6 +13,9 @@ export type Question = {
   difficulty: string | null;
   belt: string | null;
   belt_count: number;
+  published?: boolean;
+  // Published + verified questions are locked: nobody edits them from the app (supabase/verified.sql).
+  verified?: boolean;
   block_code: Partial<Record<Lang, Block>>;
   tests: TestCase[];
 };
@@ -22,5 +25,4 @@ export const VISIBLE_TESTS = 3;
 // Every published question has exactly this many tests.
 export const TOTAL_TESTS = 10;
 
-// "Blue belt · asked 3×": shown on the list and the solve page.
-export const beltLabel = (q: Pick<Question, "belt" | "belt_count">) => (q.belt ? `${q.belt} belt · asked ${q.belt_count}×` : null);
+export const isLocked = (q: Pick<Question, "published" | "verified">) => !!(q.published && q.verified);

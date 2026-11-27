@@ -4,7 +4,7 @@ import { connection } from "next/server";
 import Solver from "@/components/Solver";
 import TopBar from "@/components/TopBar";
 import { createClient } from "@/lib/supabase/server";
-import type { Question } from "@/lib/types";
+import { isLocked, type Question } from "@/lib/types";
 
 async function QuestionContent({ params }: { params: PageProps<"/q/[slug]">["params"] }) {
   await connection();
@@ -14,7 +14,7 @@ async function QuestionContent({ params }: { params: PageProps<"/q/[slug]">["par
   if (!user) return <><TopBar email={null} /><p className="p-11 text-lg">Sign in with Google to solve this question.</p></>;
   const { data } = await supabase.from("questions").select("*").eq("slug", slug).maybeSingle();
   if (!data) notFound();
-  return <Solver question={data as Question} canEdit={data.created_by === user.id} />;
+  return <Solver question={data as Question} canEdit={data.created_by === user.id && !isLocked(data)} />;
 }
 
 export default function QuestionPage({ params }: PageProps<"/q/[slug]">) {

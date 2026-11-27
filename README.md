@@ -23,7 +23,7 @@ Next.js 16 (App Router, Cache Components), React 19, Tailwind 4, CodeMirror 6, S
 ## Setup
 
 1. `npm install`
-2. Create a Supabase project. In the SQL Editor run, in order: `supabase/schema.sql`, `supabase/hidden_tests_ai.sql`, `supabase/belts.sql`, `supabase/question_views.sql`. Optional: sign in once, then run each `supabase/seed/blue_belt_N.sql` to add the Blue belt questions (they are owned by the first user who signed up).
+2. Create a Supabase project. In the SQL Editor run, in order: `supabase/schema.sql`, `supabase/hidden_tests_ai.sql`, `supabase/belts.sql`, `supabase/question_views.sql`, `supabase/verified.sql`. Optional: sign in once, then run each `supabase/seed/blue_belt_N.sql` to add the Blue belt questions (they are owned by the first user who signed up).
 3. In Supabase, turn on the Google provider (Authentication -> Providers) with a Google Cloud OAuth client. Add `http://localhost:3000/auth/callback` to the redirect URLs.
 4. Create `.env.local`:
 

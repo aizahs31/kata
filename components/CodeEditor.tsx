@@ -39,7 +39,7 @@ export default function CodeEditor({
     }),
     EditorView.theme({
       "&": { fontSize: "15px", height: "100%" },
-      ".cm-scroller": { fontFamily: "var(--font-roboto-mono), monospace", lineHeight: "1.65" },
+      ".cm-scroller": { fontFamily: "var(--font-roboto-mono), monospace", lineHeight: "1.4" },
       ".cm-gutters": { backgroundColor: "#cdc5da", color: "#333", borderRight: "3px solid #333", minWidth: "56px" },
       ".cm-lineNumbers .cm-gutterElement": { textAlign: "center", padding: "0 10px" },
       ".cm-content": { paddingLeft: "24px", paddingTop: "12px" },

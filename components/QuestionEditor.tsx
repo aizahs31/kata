@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { saveQuestion } from "@/app/actions";
 import { fillWithAi } from "@/lib/fill";
+import Button from "./Button";
 import type { Lang } from "@/lib/run";
 import { TOTAL_TESTS, VISIBLE_TESTS, type Block, type Question, type TestCase } from "@/lib/types";
 
@@ -21,6 +22,7 @@ export default function QuestionEditor({ question }: { question: Question & { pu
   const [difficulty, setDifficulty] = useState(question.difficulty ?? "");
   const [status, setStatus] = useState("");
   const [filling, setFilling] = useState(false);
+  const [saving, setSaving] = useState(false);
 
   async function fill() {
     setFilling(true);
@@ -41,16 +43,18 @@ export default function QuestionEditor({ question }: { question: Question & { pu
   const setTest = (i: number, k: keyof TestCase, v: string) => setTests(tests.map((t, j) => (j === i ? { ...t, [k]: v } : t)));
 
   async function save() {
+    setSaving(true);
     setStatus("Saving…");
     const { error } = await saveQuestion(question.slug, { title, description_html: description, difficulty, published, tests, block_code: blocks });
     setStatus(error ?? "Saved.");
+    setSaving(false);
   }
 
   return (
     <main className="mx-auto flex w-full max-w-4xl flex-col gap-8 px-6 py-10">
       <div className="flex items-center gap-4">
         <h1 className="font-display text-2xl font-bold">Edit question</h1>
-        <button onClick={fill} disabled={filling} className="ml-auto border-[3px] border-ink bg-plum px-5 py-1.5 font-display font-bold text-white disabled:opacity-60">{filling ? "Filling…" : "Fill with AI"}</button>
+        <Button size="sm" className="ml-auto" onClick={fill} busy={filling} disabled={saving}>{filling ? "Filling…" : "Fill with AI"}</Button>
         <Link href={`/q/${question.slug}`} className="underline">Open solve page</Link>
       </div>
 
@@ -114,7 +118,7 @@ export default function QuestionEditor({ question }: { question: Question & { pu
           <input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} className="size-4" />
           Published (everyone can see and solve it)
         </label>
-        <button onClick={save} disabled={filling} className="ml-auto border-[3px] border-ink bg-plum px-6 py-2 font-display font-bold text-white">Save</button>
+        <Button className="ml-auto" onClick={save} busy={saving} disabled={filling}>{saving ? "Saving…" : "Save"}</Button>
         <span role="status" className="min-w-16 text-sm">{status}</span>
       </div>
     </main>

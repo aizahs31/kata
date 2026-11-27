@@ -28,3 +28,30 @@ body {
   color: var(--foreground);
   font-family: var(--font-roboto), Arial, Helvetica, sans-serif;
 }
+
+/* Every other button (tabs, icons, text buttons) shrinks a little while pressed, so clicks feel registered. */
+@layer base {
+  button {
+    transition: scale 180ms ease-out, background-color 180ms ease-out;
+  }
+  button:not(:disabled):active {
+    scale: 0.96;
+  }
+}
+
+@theme {
+  --animate-rise: rise 300ms ease-out both;
+  --animate-ring: ring 800ms ease-out both;
+  --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+
+  @keyframes rise {
+    from { opacity: 0; translate: 0 6px; }
+  }
+  /* Score ring fills from empty; the circle's full length is 2 * pi * 34 = 213.6. */
+  @keyframes ring {
+    from { stroke-dashoffset: 213.6; }
+  }
+  @keyframes shimmer {
+    50% { opacity: 0.45; }
+  }
+}

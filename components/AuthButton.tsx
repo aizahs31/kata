@@ -1,11 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
+import Button from "./Button";
 import { createClient } from "@/lib/supabase/client";
 
-export default function AuthButton({ email }: { email: string | null }) {
+export default function AuthButton({ email, big = false }: { email: string | null; big?: boolean }) {
   const router = useRouter();
   const supabase = createClient();
+  const [signingIn, setSigningIn] = useState(false);
 
   if (email)
     return (
@@ -16,14 +19,19 @@ export default function AuthButton({ email }: { email: string | null }) {
     );
 
   return (
-    <button
-      className="border-[3px] border-ink bg-plum px-5 py-1.5 font-display font-bold text-white"
-      onClick={() => supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(location.pathname)}` },
-      })}
+    <Button
+      size={big ? "lg" : "sm"}
+      busy={signingIn}
+      onClick={async () => {
+        setSigningIn(true);
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: "google",
+          options: { redirectTo: `${location.origin}/auth/callback?next=${encodeURIComponent(location.pathname)}` },
+        });
+        if (error) setSigningIn(false); // on success the page navigates to Google
+      }}
     >
-      Sign in with Google
-    </button>
+      {signingIn ? "Opening Google…" : "Sign in with Google"}
+    </Button>
   );
 }

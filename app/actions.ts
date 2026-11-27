@@ -89,7 +89,7 @@ export async function saveQuestion(slug: string, input: {
     .eq("slug", slug)
     .select("id");
   if (error) return { error: error.message };
-  if (!data?.length) return { error: "You can only edit questions you created." };
+  if (!data?.length) return { error: "You can only edit questions you created, and only until they are published and verified." };
   const hidden = await supabase.from("hidden_tests").upsert({ question_id: data[0].id, tests: tests.slice(VISIBLE_TESTS) });
   if (hidden.error) return { error: hidden.error.message };
   revalidatePath(`/q/${slug}`);

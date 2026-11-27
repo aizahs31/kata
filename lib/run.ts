@@ -32,9 +32,14 @@ function runOnePython(code: string, input: string): Promise<RunResult> {
   });
 }
 
-export async function runProgram(lang: Lang, code: string, inputs: string[]): Promise<RunResult[]> {
+// onResult fires as each input finishes, so the UI can show tests completing one by one.
+export async function runProgram(lang: Lang, code: string, inputs: string[], onResult?: (i: number, r: RunResult) => void): Promise<RunResult[]> {
   if (lang !== "python") throw new Error("C++ and Java need the runner server (not set up yet).");
   const results: RunResult[] = [];
-  for (const input of inputs) results.push(await runOnePython(code, input));
+  for (const input of inputs) {
+    const r = await runOnePython(code, input);
+    onResult?.(results.length, r);
+    results.push(r);
+  }
   return results;
 }
