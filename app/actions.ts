@@ -4,8 +4,8 @@ import DOMPurify from "isomorphic-dompurify";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
-import { TOTAL_TESTS, VISIBLE_TESTS, type Block, type TestCase } from "@/lib/types";
-import { askAI } from "@/lib/ai";
+import { TOTAL_TESTS, VISIBLE_TESTS, type Block, type Question, type TestCase } from "@/lib/types";
+import { askAIWithUsage, embedText, type AiUsage } from "@/lib/ai";
 import { noSpoiler } from "@/lib/spoiler";
 
 const LANGS = ["python", "cpp", "java"] as const;
@@ -13,12 +13,22 @@ const MAX_TEXT = 100_000;
 
 const DAILY_LIMIT = { fill: 10, check: 40 } as const;
 
-async function spendAi(supabase: Awaited<ReturnType<typeof createClient>>, kind: keyof typeof DAILY_LIMIT) {
+async function spendAi(supabase: Awaited<ReturnType<typeof createClient>>, kind: keyof typeof DAILY_LIMIT): Promise<number | null> {
   const since = new Date(Date.now() - 86_400_000).toISOString();
   const { count } = await supabase.from("ai_usage").select("id", { count: "exact", head: true }).eq("kind", kind).gte("created_at", since);
   if ((count ?? 0) >= DAILY_LIMIT[kind]) throw new Error(`Daily AI limit reached (${DAILY_LIMIT[kind]} per day). Try again tomorrow.`);
-  const { error } = await supabase.from("ai_usage").insert({ kind });
+  const { data, error } = await supabase.from("ai_usage").insert({ kind }).select("id").single();
   if (error) throw new Error(error.message);
+  return data?.id ?? null;
+}
+
+async function recordAiTokens(supabase: Awaited<ReturnType<typeof createClient>>, id: number | null, usage: AiUsage) {
+  if (!id) return;
+  await supabase.from("ai_usage").update({
+    model: usage.model,
+    prompt_tokens: usage.promptTokens,
+    completion_tokens: usage.completionTokens,
+  }).eq("id", id);
 }
 
 async function requireUser() {
@@ -75,12 +85,13 @@ export async function saveQuestion(slug: string, input: {
     if (b && (b.prefix || b.starter || b.suffix)) block_code[l] = { prefix: str(b.prefix), starter: str(b.starter), suffix: str(b.suffix) };
   }
 
+  const cleanHtml = DOMPurify.sanitize(str(input.description_html));
   // RLS only lets the creator update; zero rows back means not yours (or gone).
   const { data, error } = await supabase
     .from("questions")
     .update({
       title,
-      description_html: DOMPurify.sanitize(str(input.description_html)),
+      description_html: cleanHtml,
       difficulty: str(input.difficulty, 20) || null,
       published: input.published === true,
       tests: tests.slice(0, VISIBLE_TESTS),
@@ -92,6 +103,9 @@ export async function saveQuestion(slug: string, input: {
   if (!data?.length) return { error: "You can only edit questions you created, and only until they are published and verified." };
   const hidden = await supabase.from("hidden_tests").upsert({ question_id: data[0].id, tests: tests.slice(VISIBLE_TESTS) });
   if (hidden.error) return { error: hidden.error.message };
+  // Best-effort RAG indexing; never blocks saving if rag.sql is not applied or embedding fails.
+  const embedding = await embedText(questionEmbeddingText(title, cleanHtml));
+  if (embedding) await supabase.from("questions").update({ embedding: JSON.stringify(embedding) }).eq("id", data[0].id);
   revalidatePath(`/q/${slug}`);
   return { error: null };
 }
@@ -119,8 +133,8 @@ export async function aiFill(slug: string): Promise<{ draft?: AiDraft; error?: s
     const { data: q } = await supabase.from("questions").select("title, description_html, created_by").eq("slug", slug).maybeSingle();
     const { data: { user } } = await supabase.auth.getUser();
     if (!q || q.created_by !== user?.id) return { error: "You can only fill questions you created." };
-    await spendAi(supabase, "fill");
-    const draft = await askAI<AiDraft>(`You write coding questions for a practice platform like a college "coding dojo".
+    const usageId = await spendAi(supabase, "fill");
+    const { data: draft, usage } = await askAIWithUsage<AiDraft>(`You write coding questions for a practice platform like a college "coding dojo".
 The user only vaguely remembers this question. Work out the most likely intended problem (prefer the well-known LeetCode / GeeksforGeeks version if it matches) and write it in full.
 
 Title: ${q.title}
@@ -147,10 +161,105 @@ Rules:
       },
       required: ["title", "difficulty", "description_html", "block_code", "reference_python", "test_inputs"],
     });
+    await recordAiTokens(supabase, usageId, usage);
     draft.description_html = DOMPurify.sanitize(draft.description_html);
     return { draft };
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+function questionEmbeddingText(title: string, htmlOrText: string): string {
+  const plain = htmlOrText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  return `${title}\n${plain}`.slice(0, 8000);
+}
+
+export type SearchHit = Pick<Question, "slug" | "title" | "difficulty" | "source" | "published" | "belt" | "belt_count"> & {
+  similarity?: number;
+};
+
+export async function searchQuestions(query: string): Promise<{ results: SearchHit[]; mode: "semantic" | "keyword" | "empty"; error?: string }> {
+  try {
+    const supabase = await requireUser();
+    const q = str(query, 500).trim();
+    if (!q) return { results: [], mode: "empty" };
+
+    const embedding = await embedText(q);
+    if (embedding) {
+      const { data, error } = await supabase.rpc("match_questions", {
+        query_embedding: JSON.stringify(embedding),
+        match_threshold: 0.3,
+        match_count: 20,
+      });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return { results: data as SearchHit[], mode: "semantic" };
+      }
+    }
+
+    // Fallback to keyword search when embeddings/RPC are unavailable or return no vector hits.
+    const safe = q.replace(/[%(),]/g, " ").trim();
+    if (!safe) return { results: [], mode: "keyword" };
+    const { data, error } = await supabase
+      .from("questions")
+      .select("slug, title, difficulty, source, published, belt, belt_count")
+      .or(`title.ilike.%${safe}%,description_html.ilike.%${safe}%`)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    if (error) return { results: [], mode: "keyword", error: error.message };
+    return { results: (data ?? []) as SearchHit[], mode: "keyword" };
+  } catch (e) {
+    return { results: [], mode: "keyword", error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export async function findSimilarQuestions(title: string, description: string): Promise<SearchHit[]> {
+  try {
+    const supabase = await requireUser();
+    const cleanTitle = str(title, 200).trim();
+    if (!cleanTitle) return [];
+    const embedding = await embedText(questionEmbeddingText(cleanTitle, str(description, 4000)));
+    if (embedding) {
+      const { data, error } = await supabase.rpc("match_questions", {
+        query_embedding: JSON.stringify(embedding),
+        match_threshold: 0.72,
+        match_count: 3,
+      });
+      if (!error && Array.isArray(data)) return data as SearchHit[];
+    }
+    const safe = cleanTitle.replace(/[%(),]/g, " ").trim();
+    if (!safe) return [];
+    const { data } = await supabase
+      .from("questions")
+      .select("slug, title, difficulty, source, published, belt, belt_count")
+      .ilike("title", `%${safe}%`)
+      .limit(3);
+    return (data ?? []) as SearchHit[];
+  } catch {
+    return [];
+  }
+}
+
+export async function backfillEmbeddings(): Promise<{ updated: number; error?: string }> {
+  try {
+    const supabase = await requireUser();
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data: rows, error } = await supabase
+      .from("questions")
+      .select("id, title, description_html")
+      .eq("created_by", user!.id)
+      .is("embedding", null)
+      .limit(30);
+    if (error) return { updated: 0, error: error.message };
+    let updated = 0;
+    for (const row of rows ?? []) {
+      const vec = await embedText(questionEmbeddingText(row.title, row.description_html));
+      if (!vec) continue;
+      const up = await supabase.from("questions").update({ embedding: JSON.stringify(vec) }).eq("id", row.id);
+      if (!up.error) updated++;
+    }
+    return { updated };
+  } catch (e) {
+    return { updated: 0, error: e instanceof Error ? e.message : String(e) };
   }
 }
 
@@ -172,8 +281,8 @@ export async function checkCode(slug: string, lang: string, code: string, passed
     const supabase = await requireUser();
     const { data: q } = await supabase.from("questions").select("title, description_html").eq("slug", slug).maybeSingle();
     if (!q) return { error: "Question not found." };
-    await spendAi(supabase, "check");
-    const result = await askAI<CheckResult>(`You are a strict but kind coding interviewer reviewing a student's solution.
+    const usageId = await spendAi(supabase, "check");
+    const { data: result, usage } = await askAIWithUsage<CheckResult>(`You are a strict but kind coding interviewer reviewing a student's solution.
 
 Question: ${q.title}
 """
@@ -215,6 +324,7 @@ Never give away the answer. This is practice: the student must solve it alone.
       },
       required: ["time_complexity", "space_complexity", "approach", "optimal_time_complexity", "optimal_space_complexity", "is_optimal", "score", "evaluation", "logic_issues"],
     });
+    await recordAiTokens(supabase, usageId, usage);
     // Belt and braces: the prompt forbids code, this drops any that slips through.
     return { result: { ...result, score: Math.max(0, Math.min(10, Math.round(result.score))), evaluation: noSpoiler(result.evaluation), approach: noSpoiler(result.approach), logic_issues: result.logic_issues.slice(0, 5).map(noSpoiler) } };
   } catch (e) {

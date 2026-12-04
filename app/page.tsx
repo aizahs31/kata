@@ -2,6 +2,7 @@ import Link from "next/link";
 import TopBar from "@/components/TopBar";
 import Landing, { SectionTitle } from "@/components/Landing";
 import QuestionRow from "@/components/QuestionRow";
+import QuestionSearch from "@/components/QuestionSearch";
 import { btn } from "@/components/Button";
 import { createClient } from "@/lib/supabase/server";
 import { connection } from "next/server";
@@ -48,6 +49,7 @@ export default async function Home() {
         )}
         <section>
           <SectionTitle action={<Link href="/new" className={btn("secondary", "sm")}>Create your own</Link>}>Questions</SectionTitle>
+          <QuestionSearch />
           <ul className="divide-y divide-zinc-300">
             {questions?.map((q) => <QuestionRow key={q.slug} q={q} />)}
             {!questions?.length && <li className="py-5 text-zinc-500">No questions yet. Create the first one.</li>}

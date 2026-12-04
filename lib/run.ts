@@ -34,7 +34,19 @@ function runOnePython(code: string, input: string): Promise<RunResult> {
 
 // onResult fires as each input finishes, so the UI can show tests completing one by one.
 export async function runProgram(lang: Lang, code: string, inputs: string[], onResult?: (i: number, r: RunResult) => void): Promise<RunResult[]> {
-  if (lang !== "python") throw new Error("C++ and Java need the runner server (not set up yet).");
+  if (lang !== "python") {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lang, code, inputs }),
+    });
+    const data = (await res.json()) as { results?: RunResult[]; error?: string };
+    if (!res.ok || !data.results) {
+      throw new Error(data.error || "Runner request failed.");
+    }
+    data.results.forEach((r, i) => onResult?.(i, r));
+    return data.results;
+  }
   const results: RunResult[] = [];
   for (const input of inputs) {
     const r = await runOnePython(code, input);

@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --experimental-strip-types --test lib/*.test.ts runner/*.test.mjs"
   },
   "dependencies": {
     "@codemirror/lang-cpp": "^6.0.3",

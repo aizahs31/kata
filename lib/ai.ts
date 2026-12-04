@@ -16,7 +16,9 @@ const toJsonSchema = (s: unknown): unknown =>
   : s && typeof s === "object" ? Object.fromEntries(Object.entries(s).map(([k, v]) => [k, k === "type" && typeof v === "string" ? v.toLowerCase() : toJsonSchema(v)]))
   : s;
 
-export async function askAI<T>(prompt: string, schema: object): Promise<T> {
+export type AiUsage = { model: string; promptTokens: number; completionTokens: number };
+
+export async function askAIWithUsage<T>(prompt: string, schema: object): Promise<{ data: T; usage: AiUsage }> {
   let last = "no AI key set";
   const gemini = process.env.GEMINI_API_KEY;
   if (gemini) {
@@ -26,9 +28,21 @@ export async function askAI<T>(prompt: string, schema: object): Promise<T> {
         generationConfig: { responseMimeType: "application/json", responseSchema: schema, temperature: 0.2 },
       });
       if (res.ok) {
-        const data = (await res.json!()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+        const data = (await res.json!()) as {
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+          usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+        };
         const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("");
-        if (text) return JSON.parse(text) as T;
+        if (text) {
+          return {
+            data: JSON.parse(text) as T,
+            usage: {
+              model,
+              promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+              completionTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+            },
+          };
+        }
         last = `${model}: empty response`;
         continue;
       }
@@ -45,11 +59,49 @@ export async function askAI<T>(prompt: string, schema: object): Promise<T> {
       response_format: { type: "json_schema", json_schema: { name: "result", schema: toJsonSchema(schema) } },
     });
     if (res.ok) {
-      const data = (await res.json!()) as { choices?: { message?: { content?: string } }[] };
+      const data = (await res.json!()) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
       const text = data?.choices?.[0]?.message?.content;
-      if (text) return JSON.parse(text) as T;
+      if (text) {
+        return {
+          data: JSON.parse(text) as T,
+          usage: {
+            model: GROQ_MODEL,
+            promptTokens: data.usage?.prompt_tokens ?? 0,
+            completionTokens: data.usage?.completion_tokens ?? 0,
+          },
+        };
+      }
       last = "groq: empty response";
     } else last = `groq: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`;
   }
   throw new Error(`AI is busy right now, try again in a minute (${last}).`);
+}
+
+export async function askAI<T>(prompt: string, schema: object): Promise<T> {
+  const { data } = await askAIWithUsage<T>(prompt, schema);
+  return data;
+}
+
+const EMBED_MODELS = ["gemini-embedding-001", "text-embedding-004"];
+
+// Returns a 768-dim vector from Gemini Embeddings, or null if unavailable.
+export async function embedText(text: string): Promise<number[] | null> {
+  const gemini = process.env.GEMINI_API_KEY;
+  const input = text.trim().slice(0, 8000);
+  if (!gemini || !input) return null;
+  for (const model of EMBED_MODELS) {
+    const res = await post(`https://generativelanguage.googleapis.com/v1beta/models/${model}:embedContent`, { "x-goog-api-key": gemini }, {
+      content: { parts: [{ text: input }] },
+      outputDimensionality: 768,
+    });
+    if (!res.ok) continue;
+    const data = (await res.json!()) as { embedding?: { values?: number[] } };
+    if (Array.isArray(data.embedding?.values) && data.embedding.values.length === 768) {
+      return data.embedding.values;
+    }
+  }
+  return null;
 }
