@@ -1,5 +1,4 @@
 import type { CheckResult } from "@/app/actions";
-import Spinner from "./Spinner";
 
 const tone = (score: number) => (score >= 8 ? "#2e7d32" : score >= 5 ? "#e08a00" : "#d32f2f");
 // Same O(...) after removing spaces and case counts as a match.
@@ -96,7 +95,7 @@ function Loading() {
   const bar = "bg-zinc-200 motion-safe:animate-shimmer";
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-5 p-6" role="status">
-      <p className="flex items-center gap-3 font-display font-medium text-plum"><Spinner className="size-5" />AI is reviewing your code…</p>
+      <span className="sr-only">Running checks…</span>
       <div className="flex items-center gap-6 border-[3px] border-zinc-200 p-5">
         <div className={`size-24 rounded-full ${bar}`} />
         <div className="flex flex-1 flex-col gap-3"><div className={`h-5 w-28 ${bar}`} /><div className={`h-4 w-4/5 ${bar}`} /><div className={`h-4 w-3/5 ${bar}`} /></div>
