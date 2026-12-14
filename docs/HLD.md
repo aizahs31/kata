@@ -11,18 +11,18 @@ flowchart TD
     Next["Next.js 16 App Router (Server Components, Server Actions, proxy.ts)"]
     SupaAuth["Supabase Auth (Google OAuth)"]
     SupaDB["Supabase Postgres (RLS, Triggers, RPCs)"]
-    Gemini["Google Gemini API"]
+    Gemini["Google Gemini API (LLM + Embeddings)"]
     Groq["Groq API (Fallback)"]
-    Runner["Planned: HF Space Runner (C++ / Java)"]
+    Runner["C++ / Java Runner (Docker: runner/server.mjs)"]
 
     User -->|"Page requests & Server Actions"| Next
     User -->|"Run Python code & tests"| Worker
     User -->|"Direct client RPCs & view tracking"| SupaDB
-    Next -->|"Session refresh & OAuth"| SupaAuth
-    Next -->|"CRUD & AI usage tracking"| SupaDB
-    Next -->|"Primary AI Fill / Check"| Gemini
+    Next -->|"Session refresh & OAuth / Email Auth"| SupaAuth
+    Next -->|"CRUD, pgvector RAG & AI usage tracking"| SupaDB
+    Next -->|"Primary AI Fill / Check / Embed"| Gemini
     Next -->|"Fallback AI Fill / Check"| Groq
-    Next -.->|"Planned /api/run"| Runner
+    Next -->|"/api/run with RUNNER_SECRET"| Runner
 ```
 
 ---
@@ -35,13 +35,13 @@ flowchart TD
 - **Solver Workspace (`components/Solver.tsx`)**: Coordinates language selection, local Python execution, hidden-test RPCs, AI Checks caching, and view history tracking (`question_views`).
 
 ### 2.2 Authentication & Session Layer
-- **Google OAuth**: Initiated from `AuthButton.tsx` via Supabase browser client and completed at `/auth/callback` (`app/auth/callback/route.ts`), which exchanges the auth code for a session and enforces same-site redirect validation.
+- **Google OAuth & Email/Password**: `AuthButton.tsx` supports Google OAuth (completed at `/auth/callback` in `app/auth/callback/route.ts` with same-site redirect validation) and Email/Password sign-up/sign-in via Supabase Auth (`signInWithPassword` / `signUp`).
 - **Session Proxy (`proxy.ts`)**: Runs on all non-static routes to refresh Supabase session cookies via `supabase.auth.getClaims()`.
 
 ### 2.3 Execution & Judging Layer
 - **Python Sandbox (`lib/run.ts`, `public/py-worker.js`)**: Loads Pyodide in a module Web Worker. Each test input runs sequentially via `exec()` with redirected `sys.stdin`, `sys.stdout`, and `sys.stderr`. A 5-second timer (`PY_TIMEOUT_MS`) terminates the worker on infinite loops and spawns a fresh worker on the next run.
+- **C++ & Java Docker Runner (`runner/Dockerfile`, `runner/server.mjs`, `app/api/run/route.ts`)**: Authenticated users submit C++/Java code via `POST /api/run`, which forwards to `RUNNER_URL/run` with `RUNNER_SECRET`. The container (`g++` + `default-jdk-headless`, non-root `node` user, read-only rootfs with `/tmp` tmpfs) compiles once (10s timeout) and runs each input (5s timeout, 64 KB output cap).
 - **Output Normalization (`lib/judge.ts` & DB `kata_norm`)**: Both client-side (for visible tests) and Postgres-side (for hidden tests) normalize `\r\n` to `\n`, strip trailing whitespace per line, and trim trailing blank lines.
-- **Planned C++/Java Execution**: `lib/run.ts` currently throws an error for non-Python languages until the Hugging Face Space runner (`RUNNER_URL`, `RUNNER_SECRET`) and `/api/run` are implemented.
 
 ### 2.4 Zero-Leak Hidden Test Architecture
 - Visible tests (indices `0..2`) live in `questions.tests` and are sent to the browser.
@@ -54,7 +54,8 @@ flowchart TD
 - **Provider Resilience (`lib/ai.ts`)**: Attempts structured JSON generation across 4 Gemini models (`gemini-3.8-flash`, `gemini-flash-latest`, `gemini-3.1-flash-lite`, `gemini-flash-lite-latest`) on retryable HTTP statuses (`0, 404, 429, 500, 503`), falling back to Groq (`openai/gpt-oss-120b`) with schema conversion (`toJsonSchema`).
 - **Two-Stage AI Fill**: To avoid AI arithmetic/logic mistakes in expected outputs, `aiFill` returns `reference_python` and 10 `test_inputs`, and `lib/fill.ts` executes `reference_python` locally in Pyodide to produce the actual expected outputs.
 - **Non-Spoiler AI Checks**: `checkCode` enforces strict prompt rules and applies `noSpoiler()` (`lib/spoiler.ts`) to strip any response field containing code syntax.
-- **Quota Enforcement**: `spendAi()` checks and records calls in `ai_usage` over a rolling 24-hour window (`10` fills/day, `40` checks/day).
+- **Quota & Token Monitoring**: `spendAi()` checks and records calls in `ai_usage` over a rolling 24-hour window (`10` fills/day, `40` checks/day), and `recordAiTokens()` saves `model`, `prompt_tokens`, and `completion_tokens` from Gemini `usageMetadata` / Groq `usage`.
+- **RAG Semantic Search & Duplicate Detection (`supabase/rag.sql`, `lib/ai.ts`, `QuestionSearch.tsx`, `NewQuestionForm.tsx`)**: `saveQuestion()` embeds `title + description` via Gemini (`embedText()`, 768-dim) into `questions.embedding` (`pgvector` HNSW index). `searchQuestions()` queries `match_questions` RPC with automatic `ilike` keyword fallback, and `NewQuestionForm` checks `findSimilarQuestions()` before creating duplicates.
 
 ---
 
@@ -133,5 +134,5 @@ sequenceDiagram
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Public | Supabase anon/publishable key |
 | `GEMINI_API_KEY` | Server-only | Primary LLM provider key |
 | `GROQ_API_KEY` | Server-only | Fallback LLM provider key |
-| `RUNNER_URL` | Server-only | Planned Hugging Face Space URL for C++/Java |
-| `RUNNER_SECRET` | Server-only | Planned shared secret for remote runner |
+| `RUNNER_URL` | Server-only | C++/Java runner URL (`http://localhost:7860` locally or `https://<user>-<space>.hf.space`) |
+| `RUNNER_SECRET` | Server-only | Shared bearer secret for `POST /run` |

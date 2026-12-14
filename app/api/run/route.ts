@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { runJudge0 } from "@/lib/judge0";
 import { createClient } from "@/lib/supabase/server";
 
 export async function POST(request: NextRequest) {
@@ -7,7 +8,8 @@ export async function POST(request: NextRequest) {
   if (!user) return NextResponse.json({ error: "Sign in first." }, { status: 401 });
 
   const runnerUrl = process.env.RUNNER_URL?.replace(/\/$/, "");
-  if (!runnerUrl) {
+  const judgeUrl = process.env.JUDGE0_URL?.replace(/\/$/, "");
+  if (!judgeUrl && !runnerUrl) {
     return NextResponse.json({ error: "RUNNER_URL is not configured." }, { status: 503 });
   }
 
@@ -27,6 +29,16 @@ export async function POST(request: NextRequest) {
   }
   if (!Array.isArray(inputs) || inputs.length > 15 || inputs.some((x) => typeof x !== "string")) {
     return NextResponse.json({ error: "Invalid inputs." }, { status: 400 });
+  }
+
+  if (judgeUrl) {
+    try {
+      const results = await runJudge0(judgeUrl, lang, code, inputs);
+      return NextResponse.json({ results });
+    } catch (error) {
+      console.error("Judge0 request failed", error);
+      return NextResponse.json({ error: "Judge0 could not complete the run." }, { status: 502 });
+    }
   }
 
   const headers: Record<string, string> = { "Content-Type": "application/json" };

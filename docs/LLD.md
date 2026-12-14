@@ -9,19 +9,23 @@
 | `app/q/[slug]/page.tsx` | Solve page wrapped in `<Suspense>`, loads question and renders `Solver`. |
 | `app/q/[slug]/edit/page.tsx` | Creator-only edit page wrapped in `<Suspense>`, checks `isLocked()`, loads `hidden_tests`, renders `QuestionEditor`. |
 | `app/auth/callback/route.ts` | `GET` OAuth code exchange handler (`exchangeCodeForSession`). |
-| `app/actions.ts` | Server Actions: `createQuestion`, `saveQuestion`, `aiFill`, `checkCode`. |
+| `app/api/run/route.ts` | `POST /api/run` auth-checked proxy forwarding C++/Java runs to `RUNNER_URL`. |
+| `app/actions.ts` | Server Actions: `createQuestion`, `saveQuestion`, `aiFill`, `checkCode`, `searchQuestions`, `findSimilarQuestions`, `backfillEmbeddings`. |
 | `proxy.ts` | Next.js request proxy refreshing Supabase session cookies via `getClaims()`. |
 | `lib/types.ts` | Domain types (`Question`, `Block`, `TestCase`), `VISIBLE_TESTS = 3`, `TOTAL_TESTS = 10`, `isLocked()`. |
-| `lib/ai.ts` | Server-only `askAI<T>()` client with Gemini model rotation and Groq fallback. |
+| `lib/ai.ts` | Server-only `askAIWithUsage<T>()`, `askAI<T>()`, and `embedText()` (Gemini 768-dim embeddings). |
 | `lib/fill.ts` | Client-side `fillWithAi()` orchestrating `aiFill()` + local Pyodide execution of `reference_python`. |
-| `lib/run.ts` | Client-side `runProgram()` managing `py-worker.js` lifecycle and 5s timeouts. |
+| `lib/run.ts` | Client-side `runProgram()` managing `py-worker.js` for Python and `/api/run` for C++/Java. |
 | `lib/judge.ts` | `normalize()` and `matches()` output comparison; tested by `lib/judge.test.ts`. |
 | `lib/spoiler.ts` | `noSpoiler()` regex filter for AI feedback; tested by `lib/spoiler.test.ts`. |
-| `lib/belts.ts` | Belt definitions (`BELTS`, `BELT_SLOTS = 7`, `beltIndex()`). |
+| `lib/belts.ts` | Belt definitions (`BELTS`, `BELT_SLOTS = 7`, `beltIndex()`); tested by `lib/belts.test.ts`. |
 | `lib/supabase/client.ts` | Browser Supabase client factory. |
 | `lib/supabase/server.ts` | Server Component / Server Action Supabase client factory using `cookies()`. |
 | `public/py-worker.js` | Module Web Worker loading Pyodide `v314.0.8` and executing Python code with stdio capture. |
-| `supabase/*.sql` | Database schema (`schema.sql`), hidden tests & AI usage (`hidden_tests_ai.sql`), belts (`belts.sql`), views (`question_views.sql`), verified lock (`verified.sql`). |
+| `runner/` | `Dockerfile` (`g++` + `default-jdk-headless`), `server.mjs` (`GET /health`, `POST /run`), and `server.test.mjs`. |
+| `docker-compose.yml` | Local Docker Compose config for `runner` with read-only rootfs, `/tmp` tmpfs, and resource limits. |
+| `.github/workflows/ci.yml` | GitHub Actions CI running `npm run lint`, `npx tsc --noEmit`, and `npm test`. |
+| `supabase/*.sql` | `schema.sql`, `hidden_tests_ai.sql`, `belts.sql`, `question_views.sql`, `verified.sql`, `rag.sql`, `token_usage.sql`. |
 | `supabase/seed/` | Python script (`blue_belt.py`) and SQL files (`blue_belt_1.sql`–`blue_belt_9.sql`) for 27 Blue belt questions. |
 
 ---
@@ -48,6 +52,7 @@ erDiagram
         integer belt_count
         jsonb block_code
         jsonb tests
+        vector embedding
         boolean published
         boolean verified
         uuid created_by FK
@@ -63,6 +68,9 @@ erDiagram
         bigserial id PK
         uuid user_id FK
         text kind
+        text model
+        integer prompt_tokens
+        integer completion_tokens
         timestamptz created_at
     }
 
@@ -170,7 +178,9 @@ export const isLocked = (q: Pick<Question, "published" | "verified">) => !!(q.pu
 
 ## 6. Testing
 
-- **Unit Tests**:
+- **Unit & Integration Tests (`npm test`)**:
   - `lib/judge.test.ts`: Verifies `normalize()` and `matches()` across CRLF, trailing spaces, and trailing blank lines.
   - `lib/spoiler.test.ts`: Verifies `noSpoiler()` redacts code snippets while preserving plain-English feedback.
-- **Typechecking**: `npx tsc --noEmit` verifies TypeScript types across Next.js routes, Server Actions, and client components.
+  - `lib/belts.test.ts`: Verifies `beltIndex()` resolution.
+  - `runner/server.test.mjs`: Tests `handleRequest()` for `GET /health`, `POST /run` Bearer auth, and input validation.
+- **CI & Typechecking**: `.github/workflows/ci.yml` runs `npm run lint`, `npx tsc --noEmit`, and `npm test` on pushes and PRs to `main`.
